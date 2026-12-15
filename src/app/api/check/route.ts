@@ -85,7 +85,10 @@ async function observe(photo: Img, tag: Img | null, origin: string, modelOverrid
         return { ...(JSON.parse(data.candidates[0].content.parts[0].text) as Observation), model_used: tries[i].model } as Observation;
       }
       last = `HTTP ${res.status}`;
-      if (res.status !== 429 && res.status !== 503) throw new Error(`vision model error ${res.status}`);
+      if (res.status !== 429 && res.status !== 503) {
+        const msg = await res.json().then((j) => j?.error?.message, () => "").catch(() => "");
+        throw new Error(`vision model error ${res.status}${msg ? `: ${String(msg).slice(0, 160)}` : ""}`);
+      }
     } catch (e) {
       const name = (e as Error).name;
       if (name !== "TimeoutError" && name !== "AbortError") throw e;
