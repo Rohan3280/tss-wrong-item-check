@@ -1,21 +1,29 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { CATALOG, byId } from "@/lib/catalog";
 
 export const maxDuration = 60;
 
 type Img = { mime: string; b64: string };
 
-async function loadImage(src: string): Promise<Img> {
+// On Cloudflare read /public through the ASSETS binding; under `next dev` fall back to the site URL.
+async function fetchAsset(url: URL): Promise<Response> {
+  try {
+    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
+    const assets = (getCloudflareContext().env as { ASSETS?: { fetch: (u: string) => Promise<Response> } }).ASSETS;
+    if (assets) return await assets.fetch(url.toString());
+  } catch { /* not on Cloudflare */ }
+  return fetch(url);
+}
+
+async function loadImage(src: string, origin: string): Promise<Img> {
   if (src.startsWith("data:")) {
     const [head, b64] = src.split(",");
     return { mime: head.slice(5).split(";")[0] || "image/jpeg", b64 };
   }
-  // only our own /public files
-  const safe = path.normalize(src).replace(/^([/\\])+/, "");
-  if (!/^(samples|catalog)[/\\][\w.\-/\\]+\.(jpg|jpeg|png)$/i.test(safe)) throw new Error("bad image path");
-  const buf = await readFile(path.join(process.cwd(), "public", safe));
-  return { mime: "image/jpeg", b64: buf.toString("base64") };
+  // only our own /public files, fetched over the site's own URL (no disk on Workers)
+  if (!/^\/(samples|catalog)\/[\w.\-/]+\.(jpg|jpeg|png)$/i.test(src) || src.includes("..")) throw new Error("bad image path");
+  const res = await fetchAsset(new URL(src, origin));
+  if (!res.ok) throw new Error(`image ${src} ${res.status}`);
+  return { mime: "image/jpeg", b64: Buffer.from(await res.arrayBuffer()).toString("base64") };
 }
 
 type Observation = {
@@ -29,7 +37,7 @@ type Observation = {
   model_used?: string;
 };
 
-async function observe(photo: Img, tag: Img | null, modelOverride?: string): Promise<Observation> {
+async function observe(photo: Img, tag: Img | null, origin: string, modelOverride?: string): Promise<Observation> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY missing");
   const model = (process.env.NODE_ENV !== "production" && modelOverride) || process.env.GEMINI_MODEL || "gemini-flash-lite-latest";
@@ -44,7 +52,7 @@ async function observe(photo: Img, tag: Img | null, modelOverride?: string): Pro
       "Lookalikes exist (same character, different design): compare the actual print, colour and layout carefully.",
   }];
   for (const item of CATALOG) {
-    const thumb = await loadImage(`/catalog/thumbs/${item.id}.jpg`);
+    const thumb = await loadImage(`/catalog/thumbs/${item.id}.jpg`, origin);
     parts.push({ text: `CATALOGUE id=${item.id} (${item.name})` });
     parts.push({ inline_data: { mime_type: thumb.mime, data: thumb.b64 } });
   }
@@ -115,7 +123,8 @@ export async function POST(req: Request) {
   try {
     const { orderedId, orderedSize, photo, tag, model } = await req.json();
     if (!byId(orderedId)) return Response.json({ error: "unknown item" }, { status: 400 });
-    const obs = await observe(await loadImage(photo), tag ? await loadImage(tag) : null, model);
+    const origin = new URL(req.url).origin;
+    const obs = await observe(await loadImage(photo, origin), tag ? await loadImage(tag, origin) : null, origin, model);
     const decision = decide(orderedId, String(orderedSize || ""), obs);
     return Response.json({ observation: obs, decision, ms: Date.now() - t0 });
   } catch (e) {

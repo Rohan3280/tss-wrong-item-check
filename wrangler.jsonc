@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "main": ".open-next/worker.js",
+  "name": "tss-wrong-item-check",
+  "compatibility_date": "2026-12-15",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "tss-wrong-item-check" }],
+  "routes": [{ "pattern": "tss.rahulsharma.cloud", "custom_domain": true }],
+  "vars": { "GEMINI_MODEL": "gemini-flash-lite-latest" },
+  "observability": { "enabled": true }
+}
